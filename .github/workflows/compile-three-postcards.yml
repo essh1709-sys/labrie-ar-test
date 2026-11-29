@@ -1,0 +1,41 @@
+name: Build 3 LABRIE postcard image targets
+
+on:
+  push:
+    paths:
+      - '.github/workflows/compile-three-postcards.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-three-targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install system graphics packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+      - name: Install compiler
+        run: |
+          mkdir -p .build
+          npm install --prefix .build --no-audit --no-fund mind-ar@1.2.5 @msgpack/msgpack@2.8.0 canvas@2.11.2
+      - name: Compile two targets and merge with the existing first postcard
+        run: |
+          node tools/compile-three-postcards.mjs
+      - name: Commit multi-postcard target file
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add targets-three.mind
+          git commit -m "Enable tracking of all three LABRIE postcards" || exit 0
+          git pull --rebase origin main
+          git push
