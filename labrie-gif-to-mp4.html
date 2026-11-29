@@ -35,58 +35,93 @@ footer{padding-top:22px;text-align:center;color:#93796f;font-size:12px;line-heig
 <div id="error" role="alert"></div>
 <div id="result"><video id="out" controls playsinline></video><a id="download" class="download" download="Labrie-Christmas-2x-slower.mp4">Скачать MP4</a></div>
 </div>
-<p class="note"><strong>Важно:</strong> видео будет воспроизводиться вдвое медленнее исходного GIF. Это сохранение имеющейся анимации, а не генерация новых движений. При первом запуске загрузится модуль обработки видео (около 30 МБ). На телефоне обработка может работать медленнее.</p>
+<p class="note"><strong>Важно:</strong> видео будет воспроизводиться вдвое медленнее исходного GIF. Это сохранение имеющейся анимации, а не генерация новых движений. Встроенная обработка GIF и MP4 в Google Chrome — без загрузки FFmpeg. Лучше открыть страницу на компьютере.</p>
 <footer>Это отдельный конвертер. QR-код, макет открытки и действующая AR-страница не изменяются.</footer>
 </main>
-<script>
+<script type="module">
+import { Muxer, ArrayBufferTarget } from 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm';
 const $=id=>document.getElementById(id);
-let file,ff,outputURL=null;
+let file,videoURL=null;
+const fps=24, slowdown=2;
 $('gif').addEventListener('change',()=>{
- file=$('gif').files?.[0]||null;
- $('go').disabled=!file;
- $('filename').textContent=file?file.name+' · '+Math.round(file.size/1024)+' КБ':'Файл пока не выбран';
- $('error').textContent='';$('status').textContent='';
+  file=$('gif').files?.[0]||null;
+  $('go').disabled=!file;
+  $('filename').textContent=file?file.name+' · '+Math.round(file.size/1024)+' КБ':'Файл пока не выбран';
+  $('error').textContent='';$('status').textContent='';$('bar').style.display='none';$('result').style.display='none';
 });
-function setStatus(s){$('status').textContent=s}
-function mark(n){$('bar').style.display='block';$('progress').style.width=Math.max(0,Math.min(100,n))+'%'}
-function script(src){return new Promise((ok,no)=>{const a=document.createElement('script');a.src=src;a.onload=ok;a.onerror=()=>no(new Error('Не удалось загрузить библиотеку. Проверьте интернет или попробуйте Chrome.'));document.head.appendChild(a)})}
-async function asBlobUrl(url,mime){const r=await fetch(url);if(!r.ok)throw Error('Ошибка загрузки библиотеки: '+r.status);const data=await r.blob();return URL.createObjectURL(new Blob([data],{type:mime}))}
-async function converter(){
- if(ff)return ff;
- setStatus('Загружаю бесплатный модуль FFmpeg…');mark(4);
- const base='https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/umd';
- await script(base+'/ffmpeg.js');
- const FFmpeg=window.FFmpegWASM?.FFmpeg;
- if(!FFmpeg)throw new Error('Видеоконвертер не загрузился. Попробуйте открыть страницу в Chrome.');
- const engine=new FFmpeg();
- engine.on('progress',({progress})=>mark(22+Math.round(Math.max(0,Math.min(1,progress))*73)));
- const core='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
- const [classWorkerURL,coreURL,wasmURL]=await Promise.all([
- asBlobUrl(base+'/814.ffmpeg.js','text/javascript'),
- asBlobUrl(core+'/ffmpeg-core.js','text/javascript'),
- asBlobUrl(core+'/ffmpeg-core.wasm','application/wasm')
- ]);
- try{await engine.load({classWorkerURL,coreURL,wasmURL})}
- finally{URL.revokeObjectURL(classWorkerURL);URL.revokeObjectURL(coreURL);URL.revokeObjectURL(wasmURL)}
- ff=engine;return ff;
-}
+function setStatus(v){$('status').textContent=v}
+function progress(v){$('bar').style.display='block';$('progress').style.width=Math.max(0,Math.min(v,100))+'%'}
+function secs(v){return (v.toFixed(1))+' с'}
 $('go').addEventListener('click',async()=>{
  if(!file)return;
- if(file.type&&file.type!=='image/gif'&&!file.name.toLowerCase().endsWith('.gif')){$('error').textContent='Нужно выбрать анимированный GIF.';return}
- $('go').disabled=true;$('result').style.display='none';$('error').textContent='';
+ $('go').disabled=true;$('error').textContent='';$('result').style.display='none';
+ let decoder,encoder,active=null;
  try{
- const engine=await converter();
- setStatus('Собираю MP4 из исходных кадров, замедление ×2…');mark(22);
- await engine.writeFile('original.gif',new Uint8Array(await file.arrayBuffer()));
- const code=await engine.exec(['-i','original.gif','-vf','fps=24,setpts=2.0*PTS,fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2','-an','-c:v','libx264','-preset','ultrafast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart','labrie-slow.mp4']);
- if(code!==0)throw new Error('FFmpeg завершил обработку с ошибкой. Проверьте, что файл действительно анимированный GIF.');
- const data=await engine.readFile('labrie-slow.mp4');
- if(outputURL)URL.revokeObjectURL(outputURL);
- outputURL=URL.createObjectURL(new Blob([data.buffer],{type:'video/mp4'}));
- $('out').src=outputURL;$('download').href=outputURL;$('result').style.display='block';
- mark(100);setStatus('Готово! Видео вдвое медленнее. Нажми «Скачать MP4».');
- await engine.deleteFile('original.gif');await engine.deleteFile('labrie-slow.mp4');
- }catch(e){$('error').textContent='Не удалось создать видео: '+(e?.message||String(e));setStatus('')}
- finally{$('go').disabled=false}
+  if(!file.name.toLowerCase().endsWith('.gif')&&file.type!=='image/gif')throw Error('Выбери файл GIF.');
+  if(!('ImageDecoder' in window)||!('VideoEncoder' in window))throw Error('Нужен современный Google Chrome на компьютере.');
+  if(!(await ImageDecoder.isTypeSupported('image/gif')))throw Error('Не поддерживается чтение GIF.');
+  setStatus('Читаю анимацию…');progress(3);
+  decoder=new ImageDecoder({data:await file.arrayBuffer(),type:'image/gif',preferAnimation:true});
+  await decoder.tracks.ready;
+  const n=decoder.tracks.selectedTrack?.frameCount;
+  if(!Number.isFinite(n)||n<2||n>2000)throw Error('Нужен анимированный GIF с несколькими кадрами.');
+  const durations=[];
+  for(let i=0;i<n;i++){
+   const r=await decoder.decode({frameIndex:i});
+   const d=r.image.duration;
+   durations.push(Math.max(0.02,Number.isFinite(d)&&d>0?d/1e6:0.1));
+   r.image.close();
+   if(i%20===0)progress(3+Math.round(i/n*17));
+  }
+  const first=(await decoder.decode({frameIndex:0})).image;
+  const width=Math.ceil(first.displayWidth/2)*2,height=Math.ceil(first.displayHeight/2)*2;first.close();
+  if(width*height>1920*1080)throw Error('Слишком большое разрешение GIF.');
+  const totalSource=durations.reduce((a,b)=>a+b,0),total=totalSource*slowdown,count=Math.ceil(total*fps);
+  if(count>16000)throw Error('Видео слишком длинное для конвертации в браузере.');
+  const cfg={codec:'avc1.42001f',width,height,bitrate:Math.min(8000000,Math.max(1200000,width*height*fps*.2)),framerate:fps,avc:{format:'avc'}};
+  if(!(await VideoEncoder.isConfigSupported(cfg)).supported)throw Error('Кодировщик MP4/H.264 недоступен. Открой в Google Chrome.');
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d',{alpha:false});
+  const muxer=new Muxer({target:new ArrayBufferTarget(),video:{codec:'avc',width,height,frameRate:fps},fastStart:'in-memory',firstTimestampBehavior:'offset'});
+  let encodingError=null;
+  encoder=new VideoEncoder({output:(chunk,meta)=>muxer.addVideoChunk(chunk,meta),error:e=>{encodingError=e}});
+  encoder.configure(cfg);
+  setStatus('Найдено '+n+' кадров. Исходная длительность '+secs(totalSource)+'. MP4 ×2: '+secs(total)+'.');progress(20);
+  let frameIdx=0,frameStart=0;
+  for(let k=0;k<count;k++){
+    const gifTime=k/fps/slowdown;
+    while(frameIdx<n-1&&gifTime>=frameStart+durations[frameIdx]-0.000001){
+      frameStart+=durations[frameIdx];frameIdx++;
+      if(active){active.close();active=null}
+    }
+    if(!active)active=(await decoder.decode({frameIndex:frameIdx})).image;
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.drawImage(active,0,0,width,height);
+    const frame=new VideoFrame(canvas,{timestamp:Math.round(k*1e6/fps),duration:Math.round(1e6/fps)});
+    encoder.encode(frame,{keyFrame:k%fps===0});frame.close();
+    if(encodingError)throw encodingError;
+    if(encoder.encodeQueueSize>8)await encoder.flush();
+    if(k%12===0){
+      progress(20+Math.round(k/count*75));
+      if(k%48===0)setStatus('Создаю MP4: '+Math.round(k/count*100)+'%');
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+  }
+  if(active){active.close();active=null}
+  await encoder.flush();if(encodingError)throw encodingError;
+  encoder.close();encoder=null;
+  muxer.finalize();
+  const buffer=muxer.target.buffer;
+  if(!buffer||buffer.byteLength<1000)throw Error('Видеофайл пустой.');
+  if(videoURL)URL.revokeObjectURL(videoURL);
+  videoURL=URL.createObjectURL(new Blob([buffer],{type:'video/mp4'}));
+  $('out').src=videoURL;$('download').href=videoURL;$('result').style.display='block';progress(100);
+  setStatus('Готово! Длительность '+secs(total)+'. Нажми «Скачать MP4».');
+ }catch(e){$('error').textContent='Не удалось создать видео: '+(e?.message||String(e));setStatus('');console.error(e)}
+ finally{
+  try{if(active)active.close()}catch{}
+  try{if(encoder&&encoder.state!=='closed')encoder.close()}catch{}
+  try{if(decoder)decoder.close()}catch{}
+  $('go').disabled=false;
+ }
 });
 </script></body></html>
