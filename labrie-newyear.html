@@ -100,9 +100,24 @@ logoInCamera.classList.remove('brand-logo');
 logoInCamera.classList.add('camera-logo');
 logoInCamera.querySelectorAll('[fill]').forEach(p=>{if(p.getAttribute('fill')!=='none')p.setAttribute('fill','#f2efe8')});
 $('cameraLogo').appendChild(logoInCamera);
-const W=600,H=850,COLS=4,FRAMES=16,CHEESE_DURATION=36,LIGHT_DURATION=3,APPEAR_DURATION=5.2,DURATION=LIGHT_DURATION+APPEAR_DURATION+CHEESE_DURATION;
+const W=600,H=850,COLS=4,FRAMES=16,CHEESE_DURATION=15,LIGHT_DURATION=3,APPEAR_DURATION=5.2,DURATION=LIGHT_DURATION+APPEAR_DURATION+CHEESE_DURATION;
 let sheet=null,sheetPromise=null,mindar=null,anchor=null,sceneTexture=null,plane=null,heartFx=null,dust=[],tracked=false,trackingStarted=0,pausedAt=0;
-let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null;
+let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null,previewCycle=-1;
+// The approved Christmas story replaces only the AR picture. UI, heart reveal, marker and actions stay unchanged.
+const storyVideo=document.createElement('video');
+storyVideo.src='./assets/slow_2x_mp4-ezgif.com-gif-to-mp4-converter.mp4';
+storyVideo.muted=true;storyVideo.defaultMuted=true;storyVideo.playsInline=true;
+storyVideo.setAttribute('muted','');storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
+storyVideo.preload='auto';storyVideo.load();
+let storyVideoPlayRequested=false;
+function pauseStoryVideo(){storyVideo.pause();storyVideoPlayRequested=false}
+function rewindStoryVideo(){pauseStoryVideo();try{storyVideo.currentTime=0}catch(e){console.warn('AR video seek',e)}}
+function startStoryVideo(){
+ if(storyVideoPlayRequested||storyVideo.ended)return;
+ storyVideoPlayRequested=true;
+ const p=storyVideo.play();
+ if(p&&typeof p.catch==='function')p.catch(e=>console.warn('AR video playback',e));
+}
 const canvasAR=document.createElement('canvas');canvasAR.width=W;canvasAR.height=H;ctxAR=canvasAR.getContext('2d',{alpha:true});
 const previewCanvas=$('preview');previewCanvas.width=W;previewCanvas.height=H;const ctxPreview=previewCanvas.getContext('2d',{alpha:true});
 function message(s){$('status').textContent=s}
@@ -298,7 +313,13 @@ function draw(t){
 
  return (target,seconds)=>{ctx=target;draw(Math.min(36,Math.max(0,seconds)))};
 })();
-function paint(ctx,secs){ctx.clearRect(0,0,W,H);newYearPainter(ctx,secs);}
+function paint(ctx,secs){
+ ctx.clearRect(0,0,W,H);
+ if(storyVideo.readyState<2||!storyVideo.videoWidth)return;
+ const scale=Math.min(W/storyVideo.videoWidth,H/storyVideo.videoHeight);
+ const w=storyVideo.videoWidth*scale,h=storyVideo.videoHeight*scale;
+ ctx.drawImage(storyVideo,(W-w)/2,(H-h)/2,w,h);
+}
 // Первоначальный эффект домика: огоньки на сердце 3 сек., затем рост композиции за 5,2 сек.
 const stageCanvas=document.createElement('canvas');stageCanvas.width=W;stageCanvas.height=H;
 const stageCtx=stageCanvas.getContext('2d',{alpha:true});
@@ -331,11 +352,15 @@ function paintStory(ctx,elapsed){
 }
 function previewLoop(){
  if(!previewActive)return;
- let t=(performance.now()-previewStarted)/1000;paintStory(ctxPreview,t);
+ let t=(performance.now()-previewStarted)/1000;
+ const cycle=Math.floor(t/DURATION);
+ if(cycle!==previewCycle){previewCycle=cycle;rewindStoryVideo()}
+ if(t%DURATION>=LIGHT_DURATION+APPEAR_DURATION)startStoryVideo();
+ paintStory(ctxPreview,t);
  $('previewStatus').textContent=t%DURATION<LIGHT_DURATION?'Золотые огоньки над сердцем':t%DURATION<LIGHT_DURATION+APPEAR_DURATION?'Композиция появляется и вырастает':t%DURATION<LIGHT_DURATION+APPEAR_DURATION+3?'Бельпер сухо раскалывается':'Течёт только сердцевина сыра с белой плесенью';
  requestAnimationFrame(previewLoop);
 }
-async function showPreview(){try{await loadSheet();previewActive=true;previewStarted=performance.now();$('modal').style.display='flex';requestAnimationFrame(previewLoop)}catch(e){fail(e)}}
+async function showPreview(){try{await loadSheet();previewActive=true;previewCycle=-1;previewStarted=performance.now();$('modal').style.display='flex';requestAnimationFrame(previewLoop)}catch(e){fail(e)}}
 // Оставляем просмотр без камеры технически доступным для отладки, но не показываем его кнопку.
 $('close').onclick=()=>{previewActive=false;$('modal').style.display='none'};
 function setScanHint(show){$('scanHint').classList.toggle('show',!!show)}
@@ -348,6 +373,7 @@ $('replay').onclick=()=>{
   $('actions').classList.remove('show');
   trackingStarted=performance.now();
   pausedAt=0;
+  rewindStoryVideo();
   message('Волшебство начинается · Огоньки на сердце');
 };
 // Переносим тот же световой эффект, что использовался в первой рабочей AR-сцене с домиком.
@@ -393,10 +419,11 @@ $('start').onclick=async()=>{
   const [THREE,{MindARThree}]=await Promise.all([import('three'),import('mindar-image-three')]);
   mindar=new MindARThree({container:$('ar'),imageTargetSrc:targetUrl,maxTrack:1,filterMinCF:0.001,filterBeta:0.05,warmupTolerance:5,missTolerance:12,uiLoading:'yes',uiScanning:'no',uiError:'yes'});
   anchor=mindar.addAnchor(0);
-  paint(ctxAR,0);sceneTexture=new THREE.CanvasTexture(canvasAR);sceneTexture.colorSpace=THREE.SRGBColorSpace;
+  // A native video texture keeps every source frame and the 3:2 aspect ratio unchanged.
+  sceneTexture=new THREE.VideoTexture(storyVideo);sceneTexture.colorSpace=THREE.SRGBColorSpace;
   sceneTexture.minFilter=THREE.LinearFilter;sceneTexture.magFilter=THREE.LinearFilter;
   const mat=new THREE.MeshBasicMaterial({map:sceneTexture,transparent:true,alphaTest:.025,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
-  plane=new THREE.Mesh(new THREE.PlaneGeometry(1.30,1.30*H/W),mat);
+  plane=new THREE.Mesh(new THREE.PlaneGeometry(1.30,1.30*252/378),mat);
   // Вдвое больше прежнего размера, центр — непосредственно над сердцем открытки.
   plane.position.set(0,0,.12);plane.scale.setScalar(.001);anchor.group.add(plane);
   makeHouseHeartMagic(THREE);
@@ -410,12 +437,12 @@ $('start').onclick=async()=>{
   };
   anchor.onTargetLost=()=>{
     if(tracked){pausedAt=performance.now()}
+    pauseStoryVideo();
     tracked=false;setScanHint(true);message('Снова наведите камеру на открытку');
   };
   closePreviewCamera();
   await mindar.start();
   message('Наведите камеру на сердце открытки');
-  let lastArtFrame=-1;
   mindar.renderer.setAnimationLoop(ms=>{
     if(tracked){
       const sec=(performance.now()-trackingStarted)/1000;
@@ -424,10 +451,10 @@ $('start').onclick=async()=>{
       plane.scale.setScalar(Math.max(.001,reveal));
       plane.position.set(0,0,.12);
       mat.opacity=Math.min(1,reveal*1.5);
-      // Сначала полное появление, затем раскол твёрдого Бельпера с сухими крошками,
-      // и только после этого тягучая сердцевина СЫРА С БЕЛОЙ ПЛЕСЕНЬЮ.
-      const cheeseSec=Math.max(0,sec-LIGHT_DURATION-APPEAR_DURATION);
-      if(cheeseSec<=CHEESE_DURATION+0.15){const fi=Math.floor(cheeseSec*16);if(fi!==lastArtFrame){paint(ctxAR,cheeseSec);sceneTexture.needsUpdate=true;lastArtFrame=fi;}} // В конце картинка остаётся неподвижной
+      // After the original heart sparkle and growth, play the user's slowed Christmas MP4.
+      const storySec=Math.max(0,sec-LIGHT_DURATION-APPEAR_DURATION);
+      if(sec>=LIGHT_DURATION+APPEAR_DURATION&&storySec<CHEESE_DURATION)startStoryVideo();
+      else if(sec>=DURATION&&!storyVideo.paused)pauseStoryVideo();
       if(sec>=LIGHT_DURATION+APPEAR_DURATION+1.2){$('actions').classList.add('show')}
       const stage=Math.min(sec,DURATION);
       if(stage<LIGHT_DURATION)message('Волшебство начинается · Золотые огоньки');
