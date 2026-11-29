@@ -101,7 +101,8 @@ logoInCamera.classList.add('camera-logo');
 logoInCamera.querySelectorAll('[fill]').forEach(p=>{if(p.getAttribute('fill')!=='none')p.setAttribute('fill','#f2efe8')});
 $('cameraLogo').appendChild(logoInCamera);
 const W=600,H=850,COLS=4,FRAMES=16,CHEESE_DURATION=15,LIGHT_DURATION=3,APPEAR_DURATION=5.2,DURATION=LIGHT_DURATION+APPEAR_DURATION+CHEESE_DURATION;
-let sheet=null,sheetPromise=null,mindar=null,anchor=null,sceneTexture=null,plane=null,heartFx=null,dust=[],tracked=false,trackingStarted=0,pausedAt=0;
+let sheet=null,sheetPromise=null,mindar=null,anchor=null,stableGroup=null,sceneTexture=null,plane=null,heartFx=null,dust=[],tracked=false,trackingStarted=0,pausedAt=0;
+let trackingSmoothReady=false,trackingPose=null;
 let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null,previewCycle=-1;
 // The approved Christmas story replaces only the AR picture. UI, heart reveal, marker and actions stay unchanged.
 const storyVideo=document.createElement('video');
@@ -398,7 +399,7 @@ $('replay').onclick=()=>{
 };
 // Переносим тот же световой эффект, что использовался в первой рабочей AR-сцене с домиком.
 function makeHouseHeartMagic(THREE){
- heartFx=new THREE.Group();heartFx.position.set(0,-.01,.16);anchor.group.add(heartFx); // точка появления снова в центре сердца, как у первого домика
+ heartFx=new THREE.Group();heartFx.position.set(0,-.01,.16);stableGroup.add(heartFx); // точка появления снова в центре сердца, как у первого домика
  // Рисунок сердца на настоящей открытке НЕ подсвечиваем и не перерисовываем.
  // Огоньки появляются именно ИЗ ЦЕНТРА сердца и гаснут по мере роста композиции.
  for(let i=0;i<36;i++){
@@ -422,6 +423,35 @@ function animateHouseHeartMagic(t){
  return reveal;
 }
 function closePreviewCamera(){if(previewStream){previewStream.getTracks().forEach(t=>t.stop());previewStream=null}if(previewCamera){previewCamera.remove();previewCamera=null}}
+// Smooth the pose of the full animation, not the user interface or the camera feed.
+function updateStablePose(){
+ if(!stableGroup||!anchor||!trackingPose)return;
+ const {targetPos,targetQuat,targetScale,filteredPos,filteredQuat,filteredScale,worldMat,localMat,sceneInv}=trackingPose;
+ anchor.group.updateWorldMatrix(true,false);
+ mindar.scene.updateWorldMatrix(true,false);
+ sceneInv.copy(mindar.scene.matrixWorld).invert();
+ localMat.multiplyMatrices(sceneInv,anchor.group.matrixWorld);
+ localMat.decompose(targetPos,targetQuat,targetScale);
+ if(!trackingSmoothReady){
+  filteredPos.copy(targetPos);filteredQuat.copy(targetQuat);filteredScale.copy(targetScale);
+  trackingSmoothReady=true;
+ }else{
+  // More weight for real camera motion, less for small tracking jitter.
+  const shift=filteredPos.distanceTo(targetPos);
+  const a=shift>0.08?0.24:0.12;
+  filteredPos.lerp(targetPos,a);
+  filteredQuat.slerp(targetQuat,a);
+  filteredScale.lerp(targetScale,a);
+ }
+ stableGroup.position.copy(filteredPos);
+ stableGroup.quaternion.copy(filteredQuat);
+ stableGroup.scale.copy(filteredScale);
+ stableGroup.visible=true;
+}
+function hideStablePose(){
+ trackingSmoothReady=false;
+ if(stableGroup)stableGroup.visible=false;
+}
 $('start').onclick=async()=>{
  $('start').disabled=true;$('start').textContent='Запрашиваем камеру…';$('error').textContent='';
  // Start muted MP4 playback within the same tap to unlock video decoding on iPhones.
@@ -439,28 +469,35 @@ $('start').onclick=async()=>{
   const targetUrl=URL.createObjectURL(await targetResponse.blob());
   message('Камера работает · Запускаем распознавание…');
   const [THREE,{MindARThree}]=await Promise.all([import('three'),import('mindar-image-three')]);
-  mindar=new MindARThree({container:$('ar'),imageTargetSrc:targetUrl,maxTrack:1,filterMinCF:0.001,filterBeta:0.05,warmupTolerance:5,missTolerance:12,uiLoading:'yes',uiScanning:'no',uiError:'yes'});
+  mindar=new MindARThree({container:$('ar'),imageTargetSrc:targetUrl,maxTrack:1,filterMinCF:0.0008,filterBeta:0.005,warmupTolerance:8,missTolerance:20,uiLoading:'yes',uiScanning:'no',uiError:'yes'});
   anchor=mindar.addAnchor(0);
+  stableGroup=new THREE.Group();stableGroup.visible=false;mindar.scene.add(stableGroup);
+  trackingPose={
+   targetPos:new THREE.Vector3(),targetQuat:new THREE.Quaternion(),targetScale:new THREE.Vector3(),
+   filteredPos:new THREE.Vector3(),filteredQuat:new THREE.Quaternion(),filteredScale:new THREE.Vector3(),
+   worldMat:new THREE.Matrix4(),localMat:new THREE.Matrix4(),sceneInv:new THREE.Matrix4()
+  };
   // A native video texture keeps every source frame and the 3:2 aspect ratio unchanged.
   sceneTexture=new THREE.VideoTexture(storyVideo);sceneTexture.colorSpace=THREE.SRGBColorSpace;
   sceneTexture.minFilter=THREE.LinearFilter;sceneTexture.magFilter=THREE.LinearFilter;
   const mat=new THREE.MeshBasicMaterial({map:sceneTexture,transparent:true,alphaTest:.025,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
   plane=new THREE.Mesh(new THREE.PlaneGeometry(1.30,1.30*252/378),mat);
   // Вдвое больше прежнего размера, центр — непосредственно над сердцем открытки.
-  plane.position.set(0,0,.12);plane.scale.setScalar(.001);anchor.group.add(plane);
+  plane.position.set(0,0,.12);plane.scale.setScalar(.001);stableGroup.add(plane);
   makeHouseHeartMagic(THREE);
   anchor.onTargetFound=()=>{
     const now=performance.now();
     // Краткое исчезновение маркера не перезапускает анимацию и не заставляет сердце мигать.
     if(!trackingStarted){trackingStarted=now}
     else if(pausedAt){trackingStarted+=now-pausedAt}
-    pausedAt=0;tracked=true;setScanHint(false);
+    pausedAt=0;tracked=true;trackingSmoothReady=false;setScanHint(false);
     $('scanHint').textContent='Наведите камеру на открытку';
     message('Открытка распознана · Сыры оживают из сердца');
   };
   anchor.onTargetLost=()=>{
     if(tracked){pausedAt=performance.now()}
     pauseStoryVideo();
+    hideStablePose();
     tracked=false;setScanHint(true);$('scanHint').textContent='Наведите камеру на открытку';message('Снова наведите камеру на открытку');
   };
   closePreviewCamera();
@@ -468,6 +505,7 @@ $('start').onclick=async()=>{
   message('Наведите камеру на сердце открытки');
   mindar.renderer.setAnimationLoop(ms=>{
     if(tracked){
+      updateStablePose();
       const sec=(performance.now()-trackingStarted)/1000;
       const reveal=animateHouseHeartMagic(sec);
       // Пока горят огоньки, изображение скрыто. Затем растёт прямо из центра сердца.
@@ -487,6 +525,7 @@ $('start').onclick=async()=>{
     }else{
       plane.scale.setScalar(.001);
       dust.forEach(p=>p.material.opacity=0)
+      hideStablePose();
     }
     mindar.renderer.render(mindar.scene,mindar.camera);
   });
