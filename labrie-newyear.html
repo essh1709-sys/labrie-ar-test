@@ -513,12 +513,14 @@ $('start').onclick=async()=>{
   try{await previewCamera.play()}catch(e){console.warn('Camera preview',e)}
   $('intro').classList.add('hidden');$('ui').style.display='block';setScanHint(true);message('Камера работает · Загружаем анимацию…');
   await loadSheet();
-  const targetResponse=await fetch('./targets.mind');if(!targetResponse.ok)throw new Error('Не найден файл распознавания открытки');
+  const targetResponse=await fetch('./targets-three.mind');if(!targetResponse.ok)throw new Error('Не найден файл распознавания открытки');
   const targetUrl=URL.createObjectURL(await targetResponse.blob());
   message('Камера работает · Запускаем распознавание…');
   const [THREE,{MindARThree}]=await Promise.all([import('three'),import('mindar-image-three')]);
   mindar=new MindARThree({container:$('ar'),imageTargetSrc:targetUrl,maxTrack:1,filterMinCF:0.0008,filterBeta:0.005,warmupTolerance:8,missTolerance:20,uiLoading:'yes',uiScanning:'no',uiError:'yes'});
-  anchor=mindar.addAnchor(0);
+  // Three different printed postcards use the SAME video and the SAME QR.
+  const postcardAnchors=[0,1,2].map(i=>mindar.addAnchor(i));
+  anchor=postcardAnchors[0];
   stableGroup=new THREE.Group();stableGroup.visible=false;mindar.scene.add(stableGroup);
   trackingPose={
    targetPos:new THREE.Vector3(),targetQuat:new THREE.Quaternion(),targetScale:new THREE.Vector3(),
@@ -534,27 +536,30 @@ $('start').onclick=async()=>{
   // Вдвое больше прежнего размера, центр — непосредственно над сердцем открытки.
   plane.position.set(0,0,.12);plane.scale.setScalar(.001);stableGroup.add(plane);
   makeHouseHeartMagic(THREE);
-  anchor.onTargetFound=()=>{
-    if(storyFullscreenStarted){tracked=true;return}
-    const now=performance.now();
-    // Краткое исчезновение маркера не перезапускает анимацию и не заставляет сердце мигать.
-    if(!trackingStarted){trackingStarted=now}
-    else if(pausedAt){trackingStarted+=now-pausedAt}
-    pausedAt=0;tracked=true;trackingSmoothReady=false;setScanHint(false);
-    $('scanHint').textContent='Наведите камеру на открытку';
-    message('Открытка распознана · Сыры оживают из сердца');
-  };
-  anchor.onTargetLost=()=>{
-    if(storyFullscreenStarted){
-      // Stay on the stable full-screen film; the card was needed to unlock the story.
-      tracked=false;hideStablePose();setScanHint(false);
-      return;
-    }
-    if(tracked){pausedAt=performance.now()}
-    pauseStoryVideo();
-    hideStablePose();
-    tracked=false;setScanHint(true);$('scanHint').textContent='Наведите камеру на открытку';message('Снова наведите камеру на открытку');
-  };
+  postcardAnchors.forEach((cardAnchor,cardIndex)=>{
+    cardAnchor.onTargetFound=()=>{
+      if(storyFullscreenStarted){tracked=true;return}
+      if(tracked)return; // Only one card should control the scene at a time.
+      anchor=cardAnchor; // The smoothing filter follows the newly detected card.
+      const now=performance.now();
+      if(!trackingStarted){trackingStarted=now}
+      else if(pausedAt){trackingStarted+=now-pausedAt}
+      pausedAt=0;tracked=true;trackingSmoothReady=false;setScanHint(false);
+      $('scanHint').textContent='Наведите камеру на открытку';
+      message('Открытка распознана · История оживает');
+    };
+    cardAnchor.onTargetLost=()=>{
+      if(anchor!==cardAnchor)return;
+      if(storyFullscreenStarted){
+        tracked=false;hideStablePose();setScanHint(false);
+        return;
+      }
+      if(tracked){pausedAt=performance.now()}
+      pauseStoryVideo();
+      hideStablePose();
+      tracked=false;setScanHint(true);$('scanHint').textContent='Наведите камеру на открытку';message('Снова наведите камеру на открытку');
+    };
+  });
   closePreviewCamera();
   await mindar.start();
   message('Наведите камеру на сердце открытки');
