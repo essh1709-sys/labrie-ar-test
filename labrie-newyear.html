@@ -452,6 +452,31 @@ function hideStablePose(){
  trackingSmoothReady=false;
  if(stableGroup)stableGroup.visible=false;
 }
+// A soft, organic AR silhouette: video fades smoothly into the live camera view.
+// This affects only the video plane, never the buttons, greeting or tracking.
+function makeVideoFeatherMask(THREE){
+ const cw=512,ch=352;
+ const canvas=document.createElement('canvas');canvas.width=cw;canvas.height=ch;
+ const ctx=canvas.getContext('2d',{alpha:false});
+ const pixels=ctx.createImageData(cw,ch);
+ for(let y=0;y<ch;y++){
+  const ny=Math.abs((y+.5)*2/ch-1);
+  for(let x=0;x<cw;x++){
+   const nx=Math.abs((x+.5)*2/cw-1);
+   // A superellipse has softly curved edges and no sharp rectangular corners.
+   const radius=Math.pow(Math.pow(nx,2.9)+Math.pow(ny,2.9),1/2.9);
+   const v=Math.max(0,Math.min(1,(1.02-radius)/.28));
+   const alpha=Math.round(255*v*v*(3-2*v));
+   const i=(y*cw+x)*4;
+   pixels.data[i]=alpha;pixels.data[i+1]=alpha;pixels.data[i+2]=alpha;pixels.data[i+3]=255;
+  }
+ }
+ ctx.putImageData(pixels,0,0);
+ const tex=new THREE.CanvasTexture(canvas);
+ tex.minFilter=THREE.LinearFilter;tex.magFilter=THREE.LinearFilter;
+ tex.generateMipmaps=false;
+ return tex;
+}
 $('start').onclick=async()=>{
  $('start').disabled=true;$('start').textContent='Запрашиваем камеру…';$('error').textContent='';
  // Start muted MP4 playback within the same tap to unlock video decoding on iPhones.
@@ -480,7 +505,8 @@ $('start').onclick=async()=>{
   // A native video texture keeps every source frame and the 3:2 aspect ratio unchanged.
   sceneTexture=new THREE.VideoTexture(storyVideo);sceneTexture.colorSpace=THREE.SRGBColorSpace;
   sceneTexture.minFilter=THREE.LinearFilter;sceneTexture.magFilter=THREE.LinearFilter;
-  const mat=new THREE.MeshBasicMaterial({map:sceneTexture,transparent:true,alphaTest:.025,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
+  const softEdgeMask=makeVideoFeatherMask(THREE);
+  const mat=new THREE.MeshBasicMaterial({map:sceneTexture,alphaMap:softEdgeMask,transparent:true,alphaTest:.005,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
   plane=new THREE.Mesh(new THREE.PlaneGeometry(1.30,1.30*252/378),mat);
   // Вдвое больше прежнего размера, центр — непосредственно над сердцем открытки.
   plane.position.set(0,0,.12);plane.scale.setScalar(.001);stableGroup.add(plane);
