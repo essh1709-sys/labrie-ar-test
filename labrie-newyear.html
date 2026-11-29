@@ -100,13 +100,13 @@ logoInCamera.classList.remove('brand-logo');
 logoInCamera.classList.add('camera-logo');
 logoInCamera.querySelectorAll('[fill]').forEach(p=>{if(p.getAttribute('fill')!=='none')p.setAttribute('fill','#f2efe8')});
 $('cameraLogo').appendChild(logoInCamera);
-const W=600,H=850,COLS=4,FRAMES=16,CHEESE_DURATION=15,LIGHT_DURATION=3,APPEAR_DURATION=5.2,DURATION=LIGHT_DURATION+APPEAR_DURATION+CHEESE_DURATION;
+const W=600,H=850,COLS=4,FRAMES=16,CHEESE_DURATION=18.04,LIGHT_DURATION=3,APPEAR_DURATION=5.2,DURATION=LIGHT_DURATION+APPEAR_DURATION+CHEESE_DURATION;
 let sheet=null,sheetPromise=null,mindar=null,anchor=null,stableGroup=null,sceneTexture=null,plane=null,heartFx=null,dust=[],tracked=false,trackingStarted=0,pausedAt=0;
 let trackingSmoothReady=false,trackingPose=null;
 let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null,previewCycle=-1;
 // The approved Christmas story replaces only the AR picture. UI, heart reveal, marker and actions stay unchanged.
 const storyVideo=document.createElement('video');
-storyVideo.src='./assets/labrie-newyear-mobile.mp4?v=mobile-20261129';
+storyVideo.src='./assets/labrie-newyear-with-greeting.mp4?v=greeting-20261129';
 storyVideo.muted=true;storyVideo.defaultMuted=true;storyVideo.playsInline=true;
 storyVideo.setAttribute('muted','');storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
 storyVideo.preload='auto';
