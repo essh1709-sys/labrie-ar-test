@@ -106,7 +106,7 @@ let trackingSmoothReady=false,trackingPose=null;
 let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null,previewCycle=-1;
 // The approved Christmas story replaces only the AR picture. UI, heart reveal, marker and actions stay unchanged.
 const storyVideo=document.createElement('video');
-storyVideo.src='./assets/labrie-newyear-with-greeting.mp4?v=greeting-20261129';
+storyVideo.src='./assets/labrie-newyear-vertical.mp4?v=portrait-20261129';
 storyVideo.muted=true;storyVideo.defaultMuted=true;storyVideo.playsInline=true;
 storyVideo.setAttribute('muted','');storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
 storyVideo.preload='auto';
@@ -116,6 +116,23 @@ document.body.appendChild(storyVideo);
 storyVideo.load();
 storyVideo.addEventListener('error',()=>console.error('AR video loading error',storyVideo.error));
 let storyVideoPlayRequested=false;
+let storyFullscreenStarted=false;
+// Once the card has been recognized, the portrait video plays in screen space.
+// This keeps it full-screen and prevents marker-position jitter from shaking the video.
+function revealFullscreenStory(){
+ if(storyFullscreenStarted)return;
+ storyFullscreenStarted=true;
+ Object.assign(storyVideo.style,{
+   position:'fixed',left:'0',top:'0',right:'0',bottom:'0',
+   width:'100vw',height:'100dvh',objectFit:'cover',
+   opacity:'1',visibility:'visible',zIndex:'3',pointerEvents:'none'
+ });
+ if(plane)plane.visible=false;
+ if(heartFx)heartFx.visible=false;
+ $('actions').classList.add('show');
+ setScanHint(false);
+ startStoryVideo();
+}
 function pauseStoryVideo(){storyVideo.pause();storyVideoPlayRequested=false}
 function rewindStoryVideo(){pauseStoryVideo();try{storyVideo.currentTime=0}catch(e){console.warn('AR video seek',e)}}
 function startStoryVideo(){
@@ -389,6 +406,12 @@ function actionHint(text){$('actionNotice').textContent=text;$('actionNotice').c
 $('gift').onclick=()=>{window.location.assign('https://labrie.ru/club')};
 $('about').onclick=()=>{window.location.assign('https://labrie.ru/resources')};
 $('replay').onclick=()=>{
+  if(storyFullscreenStarted){
+    $('actionNotice').classList.remove('show');
+    rewindStoryVideo();
+    startStoryVideo();
+    return;
+  }
   if(!tracked){setScanHint(true);actionHint('Наведите камеру на сердце открытки, чтобы повторить волшебство.');return}
   $('actionNotice').classList.remove('show');
   $('actions').classList.remove('show');
@@ -507,11 +530,12 @@ $('start').onclick=async()=>{
   sceneTexture.minFilter=THREE.LinearFilter;sceneTexture.magFilter=THREE.LinearFilter;
   const softEdgeMask=makeVideoFeatherMask(THREE);
   const mat=new THREE.MeshBasicMaterial({map:sceneTexture,alphaMap:softEdgeMask,transparent:true,alphaTest:.005,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
-  plane=new THREE.Mesh(new THREE.PlaneGeometry(1.30,1.30*252/378),mat);
+  plane=new THREE.Mesh(new THREE.PlaneGeometry(1.05,1.05*960/540),mat);
   // Вдвое больше прежнего размера, центр — непосредственно над сердцем открытки.
   plane.position.set(0,0,.12);plane.scale.setScalar(.001);stableGroup.add(plane);
   makeHouseHeartMagic(THREE);
   anchor.onTargetFound=()=>{
+    if(storyFullscreenStarted){tracked=true;return}
     const now=performance.now();
     // Краткое исчезновение маркера не перезапускает анимацию и не заставляет сердце мигать.
     if(!trackingStarted){trackingStarted=now}
@@ -521,6 +545,11 @@ $('start').onclick=async()=>{
     message('Открытка распознана · Сыры оживают из сердца');
   };
   anchor.onTargetLost=()=>{
+    if(storyFullscreenStarted){
+      // Stay on the stable full-screen film; the card was needed to unlock the story.
+      tracked=false;hideStablePose();setScanHint(false);
+      return;
+    }
     if(tracked){pausedAt=performance.now()}
     pauseStoryVideo();
     hideStablePose();
@@ -530,7 +559,7 @@ $('start').onclick=async()=>{
   await mindar.start();
   message('Наведите камеру на сердце открытки');
   mindar.renderer.setAnimationLoop(ms=>{
-    if(tracked){
+    if(tracked&&!storyFullscreenStarted){
       updateStablePose();
       const sec=(performance.now()-trackingStarted)/1000;
       const reveal=animateHouseHeartMagic(sec);
@@ -540,17 +569,16 @@ $('start').onclick=async()=>{
       mat.opacity=Math.min(1,reveal*1.5);
       // After the original heart sparkle and growth, play the user's slowed Christmas MP4.
       const storySec=Math.max(0,sec-LIGHT_DURATION-APPEAR_DURATION);
-      if(sec>=LIGHT_DURATION+APPEAR_DURATION&&storySec<CHEESE_DURATION)startStoryVideo();
-      else if(sec>=DURATION&&!storyVideo.paused)pauseStoryVideo();
+      if(sec>=LIGHT_DURATION+APPEAR_DURATION)revealFullscreenStory();
       if(sec>=LIGHT_DURATION+APPEAR_DURATION+1.2){$('actions').classList.add('show')}
       const stage=Math.min(sec,DURATION);
       if(stage<LIGHT_DURATION)message('Волшебство начинается · Золотые огоньки');
       else if(stage<LIGHT_DURATION+APPEAR_DURATION)message('Сыры появляются и вырастают из сердца');
       else if(stage<LIGHT_DURATION+APPEAR_DURATION+4.6)message('Бельпер сухо раскалывается — без вытекания');
       else message('Сыры раскрылись · Композиция неподвижна');
-    }else{
+    }else if(!storyFullscreenStarted){
       plane.scale.setScalar(.001);
-      dust.forEach(p=>p.material.opacity=0)
+      dust.forEach(p=>p.material.opacity=0);
       hideStablePose();
     }
     mindar.renderer.render(mindar.scene,mindar.camera);
