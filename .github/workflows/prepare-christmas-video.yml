@@ -1,0 +1,35 @@
+name: Prepare mobile-friendly Christmas AR video
+
+on:
+  push:
+    paths:
+      - '.github/workflows/prepare-christmas-video.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Encode Christmas animation for mobile Safari and Android
+        run: |
+          ffmpeg -hide_banner -loglevel error -y \
+            -i assets/slow_2x_mp4-ezgif.com-gif-to-mp4-converter.mp4 \
+            -vf 'setsar=1,fps=25' \
+            -c:v libx264 -preset medium -crf 19 \
+            -profile:v baseline -level:v 3.0 -pix_fmt yuv420p \
+            -movflags +faststart -an \
+            assets/labrie-newyear-mobile.mp4
+          ffprobe -v error -show_entries stream=codec_name,profile,level,width,height,duration -of default=noprint_wrappers=1 assets/labrie-newyear-mobile.mp4
+      - name: Commit compatible video without modifying existing AR buttons
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/labrie-newyear-mobile.mp4
+          git commit -m "Add mobile-compatible Christmas AR video" || exit 0
+          git push
