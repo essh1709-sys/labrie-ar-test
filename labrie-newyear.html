@@ -105,10 +105,15 @@ let sheet=null,sheetPromise=null,mindar=null,anchor=null,sceneTexture=null,plane
 let previewActive=false,previewStarted=0,previewStream=null,previewCamera=null,ctxAR=null,previewCycle=-1;
 // The approved Christmas story replaces only the AR picture. UI, heart reveal, marker and actions stay unchanged.
 const storyVideo=document.createElement('video');
-storyVideo.src='./assets/slow_2x_mp4-ezgif.com-gif-to-mp4-converter.mp4';
+storyVideo.src='./assets/labrie-newyear-mobile.mp4?v=mobile-20261129';
 storyVideo.muted=true;storyVideo.defaultMuted=true;storyVideo.playsInline=true;
 storyVideo.setAttribute('muted','');storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
-storyVideo.preload='auto';storyVideo.load();
+storyVideo.preload='auto';
+// Keep the video in the document (off-screen) to support iOS Safari's WebGL video textures.
+Object.assign(storyVideo.style,{position:'fixed',width:'1px',height:'1px',left:'-10px',top:'-10px',opacity:'0',pointerEvents:'none'});
+document.body.appendChild(storyVideo);
+storyVideo.load();
+storyVideo.addEventListener('error',()=>console.error('AR video loading error',storyVideo.error));
 let storyVideoPlayRequested=false;
 function pauseStoryVideo(){storyVideo.pause();storyVideoPlayRequested=false}
 function rewindStoryVideo(){pauseStoryVideo();try{storyVideo.currentTime=0}catch(e){console.warn('AR video seek',e)}}
@@ -116,7 +121,22 @@ function startStoryVideo(){
  if(storyVideoPlayRequested||storyVideo.ended)return;
  storyVideoPlayRequested=true;
  const p=storyVideo.play();
- if(p&&typeof p.catch==='function')p.catch(e=>console.warn('AR video playback',e));
+ if(p&&typeof p.catch==='function')p.catch(e=>{
+  storyVideoPlayRequested=false;
+  console.error('AR video playback',e);
+  if(tracked){setScanHint(true);$('scanHint').textContent='Видео не запустилось. Нажмите «Повторить волшебство»';}
+ });
+}
+// Prime playback while the user is physically touching the start button: required by some Safari versions.
+async function primeStoryVideo(){
+ try {
+  await storyVideo.play();
+  if(storyVideo.requestVideoFrameCallback) {
+   storyVideo.requestVideoFrameCallback(()=>{if(!tracked){rewindStoryVideo()}});
+  } else {
+   setTimeout(()=>{if(!tracked)rewindStoryVideo()},180);
+  }
+ } catch(e) { console.warn('AR video priming',e); }
 }
 const canvasAR=document.createElement('canvas');canvasAR.width=W;canvasAR.height=H;ctxAR=canvasAR.getContext('2d',{alpha:true});
 const previewCanvas=$('preview');previewCanvas.width=W;previewCanvas.height=H;const ctxPreview=previewCanvas.getContext('2d',{alpha:true});
@@ -404,6 +424,8 @@ function animateHouseHeartMagic(t){
 function closePreviewCamera(){if(previewStream){previewStream.getTracks().forEach(t=>t.stop());previewStream=null}if(previewCamera){previewCamera.remove();previewCamera=null}}
 $('start').onclick=async()=>{
  $('start').disabled=true;$('start').textContent='Запрашиваем камеру…';$('error').textContent='';
+ // Start muted MP4 playback within the same tap to unlock video decoding on iPhones.
+ const videoPriming=primeStoryVideo();
  try{
   if(!window.isSecureContext)throw new Error('Для камеры требуется HTTPS');
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Камера недоступна в этом браузере');
@@ -433,12 +455,13 @@ $('start').onclick=async()=>{
     if(!trackingStarted){trackingStarted=now}
     else if(pausedAt){trackingStarted+=now-pausedAt}
     pausedAt=0;tracked=true;setScanHint(false);
+    $('scanHint').textContent='Наведите камеру на открытку';
     message('Открытка распознана · Сыры оживают из сердца');
   };
   anchor.onTargetLost=()=>{
     if(tracked){pausedAt=performance.now()}
     pauseStoryVideo();
-    tracked=false;setScanHint(true);message('Снова наведите камеру на открытку');
+    tracked=false;setScanHint(true);$('scanHint').textContent='Наведите камеру на открытку';message('Снова наведите камеру на открытку');
   };
   closePreviewCamera();
   await mindar.start();
