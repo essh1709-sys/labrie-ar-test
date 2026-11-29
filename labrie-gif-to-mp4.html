@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#650d02"><title>Ла БРИ — Замедлить анимацию ×2</title>
+<style>
+:root{--wine:#650d02;--cream:#f2efe8;--line:#d9cbc3}
+*{box-sizing:border-box}html{background:var(--cream)}body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:0;color:#3b201b;background:var(--cream);min-height:100dvh}
+main{width:min(560px,calc(100% - 34px));margin:0 auto;padding:32px 0 56px}
+.logo{display:block;width:min(230px,70vw);height:auto;margin:5px auto 26px}
+h1{text-align:center;font:normal clamp(27px,6vw,36px)/1.17 Georgia,serif;color:var(--wine);margin:0 0 14px}
+.lead{text-align:center;line-height:1.55;font-size:15px;margin:0 auto 28px;color:#604139}
+.panel{padding:24px;border:1px solid var(--line);border-radius:18px;background:#fffdf9;box-shadow:0 6px 26px #411e170c}
+label.pick{display:flex;justify-content:center;align-items:center;text-align:center;gap:12px;min-height:118px;border:2px dashed #bda69c;border-radius:12px;cursor:pointer;background:#faf5f0;padding:16px;color:var(--wine);font-weight:600;line-height:1.4}
+label.pick:focus-within{outline:2px solid var(--wine)}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+button,.download{border:0;border-radius:30px;background:var(--wine);color:#fff7ed;min-height:45px;padding:13px 22px;font:600 14px system-ui;cursor:pointer;display:block;width:100%;margin-top:15px;text-align:center;text-decoration:none}
+button:disabled{opacity:.55;cursor:not-allowed}.download{background:#266049}
+.note{font-size:13px;line-height:1.55;color:#705852;margin-top:18px}
+#filename{font-size:13px;color:#725d54;margin:10px 0 0;text-align:center;overflow-wrap:anywhere}
+#status{font-size:14px;line-height:1.5;color:var(--wine);margin-top:16px}
+#bar{height:8px;width:100%;border-radius:20px;overflow:hidden;background:#e9dfd9;margin-top:12px;display:none}
+#progress{height:100%;width:0%;background:#a07351;transition:width .3s}
+video{width:100%;max-height:420px;display:block;margin:14px auto 0;border-radius:12px;background:#110d0b}
+#result{display:none}#error{white-space:pre-wrap;color:#ad3026}
+footer{padding-top:22px;text-align:center;color:#93796f;font-size:12px;line-height:1.5}
+</style></head><body><main>
+<img src="./assets/labrie-logo.svg" class="logo" alt="Ла БРИ — ремесленная сыроварня">
+<h1>Новогодняя сказка<br>в два раза медленнее</h1>
+<p class="lead">Превращаем <strong>исходный анимированный GIF</strong> в MP4, не меняя рисунок и последовательность сцен. Файл обрабатывается на твоём компьютере.</p>
+<div class="panel">
+<label class="pick" for="gif">📁 Выбрать GIF «Рождественская история сыроварения»<input id="gif" type="file" accept=".gif,image/gif"></label>
+<div id="filename">Файл пока не выбран</div>
+<button id="go" type="button" disabled>Создать замедленное MP4 (×2)</button>
+<div id="status" role="status" aria-live="polite"></div><div id="bar"><div id="progress"></div></div>
+<div id="error" role="alert"></div>
+<div id="result"><video id="out" controls playsinline></video><a id="download" class="download" download="Labrie-Christmas-2x-slower.mp4">Скачать MP4</a></div>
+</div>
+<p class="note"><strong>Важно:</strong> видео будет воспроизводиться вдвое медленнее исходного GIF. Это сохранение имеющейся анимации, а не генерация новых движений. При первом запуске загрузится модуль обработки видео (около 30 МБ). На телефоне обработка может работать медленнее.</p>
+<footer>Это отдельный конвертер. QR-код, макет открытки и действующая AR-страница не изменяются.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let file,ff,outputURL=null;
+$('gif').addEventListener('change',()=>{
+ file=$('gif').files?.[0]||null;
+ $('go').disabled=!file;
+ $('filename').textContent=file?file.name+' · '+Math.round(file.size/1024)+' КБ':'Файл пока не выбран';
+ $('error').textContent='';$('status').textContent='';
+});
+function setStatus(s){$('status').textContent=s}
+function mark(n){$('bar').style.display='block';$('progress').style.width=Math.max(0,Math.min(100,n))+'%'}
+function script(src){return new Promise((ok,no)=>{const a=document.createElement('script');a.src=src;a.onload=ok;a.onerror=()=>no(new Error('Не удалось загрузить библиотеку. Проверьте интернет или попробуйте Chrome.'));document.head.appendChild(a)})}
+async function asBlobUrl(url,mime){const r=await fetch(url);if(!r.ok)throw Error('Ошибка загрузки библиотеки: '+r.status);const data=await r.blob();return URL.createObjectURL(new Blob([data],{type:mime}))}
+async function converter(){
+ if(ff)return ff;
+ setStatus('Загружаю бесплатный модуль FFmpeg…');mark(4);
+ const base='https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/umd';
+ await script(base+'/ffmpeg.js');
+ const FFmpeg=window.FFmpegWASM?.FFmpeg;
+ if(!FFmpeg)throw new Error('Видеоконвертер не загрузился. Попробуйте открыть страницу в Chrome.');
+ const engine=new FFmpeg();
+ engine.on('progress',({progress})=>mark(22+Math.round(Math.max(0,Math.min(1,progress))*73)));
+ const core='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
+ const [classWorkerURL,coreURL,wasmURL]=await Promise.all([
+ asBlobUrl(base+'/814.ffmpeg.js','text/javascript'),
+ asBlobUrl(core+'/ffmpeg-core.js','text/javascript'),
+ asBlobUrl(core+'/ffmpeg-core.wasm','application/wasm')
+ ]);
+ try{await engine.load({classWorkerURL,coreURL,wasmURL})}
+ finally{URL.revokeObjectURL(classWorkerURL);URL.revokeObjectURL(coreURL);URL.revokeObjectURL(wasmURL)}
+ ff=engine;return ff;
+}
+$('go').addEventListener('click',async()=>{
+ if(!file)return;
+ if(file.type&&file.type!=='image/gif'&&!file.name.toLowerCase().endsWith('.gif')){$('error').textContent='Нужно выбрать анимированный GIF.';return}
+ $('go').disabled=true;$('result').style.display='none';$('error').textContent='';
+ try{
+ const engine=await converter();
+ setStatus('Собираю MP4 из исходных кадров, замедление ×2…');mark(22);
+ await engine.writeFile('original.gif',new Uint8Array(await file.arrayBuffer()));
+ const code=await engine.exec(['-i','original.gif','-vf','fps=24,setpts=2.0*PTS,fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2','-an','-c:v','libx264','-preset','ultrafast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart','labrie-slow.mp4']);
+ if(code!==0)throw new Error('FFmpeg завершил обработку с ошибкой. Проверьте, что файл действительно анимированный GIF.');
+ const data=await engine.readFile('labrie-slow.mp4');
+ if(outputURL)URL.revokeObjectURL(outputURL);
+ outputURL=URL.createObjectURL(new Blob([data.buffer],{type:'video/mp4'}));
+ $('out').src=outputURL;$('download').href=outputURL;$('result').style.display='block';
+ mark(100);setStatus('Готово! Видео вдвое медленнее. Нажми «Скачать MP4».');
+ await engine.deleteFile('original.gif');await engine.deleteFile('labrie-slow.mp4');
+ }catch(e){$('error').textContent='Не удалось создать видео: '+(e?.message||String(e));setStatus('')}
+ finally{$('go').disabled=false}
+});
+</script></body></html>
