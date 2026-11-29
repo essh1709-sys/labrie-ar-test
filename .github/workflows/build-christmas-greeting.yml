@@ -1,0 +1,61 @@
+name: Add Labrador Christmas greeting outro
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-christmas-greeting.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Install video and font tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg python3-pil fonts-dejavu-core
+      - name: Create Labrie branded ending still from the existing approved video
+        run: |
+          ffmpeg -hide_banner -loglevel error -y -sseof -0.08 -i assets/labrie-newyear-mobile.mp4 -frames:v 1 /tmp/labrie-end-frame.png
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont, ImageFilter
+          W,H,S=378,252,3
+          im=Image.open('/tmp/labrie-end-frame.png').convert('RGB').resize((W*S,H*S),Image.Resampling.LANCZOS)
+          im=im.filter(ImageFilter.GaussianBlur(radius=9*S))
+          im=Image.alpha_composite(im.convert('RGBA'),Image.new('RGBA',(W*S,H*S),(43,12,22,180)))
+          d=ImageDraw.Draw(im)
+          d.rectangle((16*S,16*S,(W-16)*S,(H-16)*S),outline=(226,197,145,145),width=S)
+          font='/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf'
+          for txt,sz,y,color in [
+             ('Счастья в Новом году!',25,86,(255,246,224,255)),
+             ('С любовью, Лабри',14,139,(237,204,153,255))
+          ]:
+              f=ImageFont.truetype(font,sz*S)
+              bb=d.textbbox((0,0),txt,font=f)
+              d.text(((W*S-(bb[2]-bb[0]))//2,y*S),txt,font=f,fill=color)
+          d.line(((W//2-24)*S,177*S,(W//2+24)*S,177*S),fill=(234,194,128,255),width=S)
+          im.convert('RGB').resize((W,H),Image.Resampling.LANCZOS).save('/tmp/labrie-greeting.png',optimize=True)
+          PY
+      - name: Append the greeting without changing the existing scenes
+        run: |
+          ffmpeg -hide_banner -loglevel error -y \
+            -i assets/labrie-newyear-mobile.mp4 -loop 1 -framerate 25 -i /tmp/labrie-greeting.png \
+            -filter_complex '[0:v]fps=25,setsar=1,format=yuv420p[v0];[1:v]trim=duration=3.12,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v1];[v0][v1]concat=n=2:v=1:a=0[v]' \
+            -map '[v]' -c:v libx264 -preset medium -crf 19 \
+            -profile:v baseline -level:v 3.0 -pix_fmt yuv420p -movflags +faststart -an \
+            assets/labrie-newyear-with-greeting.mp4
+          ffprobe -v error -show_entries stream=codec_name,profile,width,height,duration -of default=noprint_wrappers=1 assets/labrie-newyear-with-greeting.mp4
+      - name: Publish new video while preserving original files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/labrie-newyear-with-greeting.mp4
+          git commit -m "Add Labrie New Year greeting video" || exit 0
+          git pull --rebase origin main
+          git push
