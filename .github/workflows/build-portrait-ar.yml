@@ -1,0 +1,39 @@
+name: Build portrait full-screen Labrie AR video
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-portrait-ar.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - name: Make 9:16 video keeping all original scenes and holiday greeting
+        run: |
+          ffmpeg -hide_banner -loglevel error -y \
+            -i assets/labrie-newyear-with-greeting.mp4 \
+            -filter_complex "[0:v]split=2[bg0][fg0];[bg0]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=20:3,eq=brightness=-0.06:saturation=0.90[bg];[fg0]scale=540:360:flags=lanczos,format=yuva420p[front];color=white:size=540x360:rate=25,format=gray,geq=lum='255*min(1,min(Y,H-Y)/62)'[mask];[front][mask]alphamerge[frontmask];[bg][frontmask]overlay=(W-w)/2:(H-h)/2:shortest=1:format=auto,format=yuv420p[v]" \
+            -map '[v]' -c:v libx264 -preset fast -crf 20 \
+            -profile:v baseline -level:v 3.1 -movflags +faststart -pix_fmt yuv420p -an \
+            assets/labrie-newyear-vertical.mp4
+          ffprobe -v error -show_entries stream=codec_name,profile,width,height,duration -of default=noprint_wrappers=1 assets/labrie-newyear-vertical.mp4
+      - name: Publish new vertical video
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/labrie-newyear-vertical.mp4
+          git commit -m "Add 9:16 portrait New Year video with all scenes preserved" || exit 0
+          git pull --rebase origin main
+          git push
