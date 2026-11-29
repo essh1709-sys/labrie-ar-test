@@ -1,0 +1,43 @@
+name: Build LABRIE festive vertical AR video
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-festive-vertical.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Install tools for smooth animated Christmas trim
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg python3-pil
+      - name: Render animated fir garlands, baubles, snow and warm fairy lights
+        run: |
+          /usr/bin/python3 tools/create_festive_overlay.py /tmp/labrie-festive-frames
+      - name: Add ornaments to the blurry borders only
+        run: |
+          ffmpeg -hide_banner -loglevel error -y \
+            -i assets/labrie-newyear-vertical.mp4 \
+            -stream_loop -1 -framerate 12 -i /tmp/labrie-festive-frames/festive_%03d.png \
+            -filter_complex '[0:v][1:v]overlay=0:0:shortest=1:format=auto,format=yuv420p[v]' \
+            -map '[v]' -c:v libx264 -preset medium -crf 20 \
+            -profile:v baseline -level:v 3.1 -movflags +faststart -pix_fmt yuv420p -an \
+            assets/labrie-newyear-vertical-festive.mp4
+          ffprobe -v error -show_entries stream=codec_name,profile,width,height,duration -of default=noprint_wrappers=1 assets/labrie-newyear-vertical-festive.mp4
+      - name: Publish new video, retaining existing version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/labrie-newyear-vertical-festive.mp4
+          git commit -m "Add Christmas atmosphere to the vertical AR video's blurred areas" || exit 0
+          git pull --rebase origin main
+          git push
