@@ -109,8 +109,9 @@ const storyVideo=document.createElement('video');
 const previousStoryVideoUrl='./assets/labrie-newyear-vertical-festive.mp4?v=festive-20261129';
 const newStoryVideoUrl='./assets/labrie-newyear-new-2026%20(2).mp4?v=20261220';
 storyVideo.src=newStoryVideoUrl;
-storyVideo.muted=true;storyVideo.defaultMuted=true;storyVideo.playsInline=true;
-storyVideo.setAttribute('muted','');storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
+storyVideo.muted=false;storyVideo.defaultMuted=false;storyVideo.volume=1;storyVideo.playsInline=true;
+storyVideo.setAttribute('playsinline','');storyVideo.setAttribute('webkit-playsinline','');
+storyVideo.loop=true; // Keep gesture-approved playback alive until postcard recognition.
 storyVideo.preload='auto';
 // Keep the video in the document (off-screen) to support iOS Safari's WebGL video textures.
 Object.assign(storyVideo.style,{position:'fixed',width:'1px',height:'1px',left:'-10px',top:'-10px',opacity:'0',pointerEvents:'none'});
@@ -126,6 +127,39 @@ storyVideo.addEventListener('error',()=>{
 });
 let storyVideoPlayRequested=false;
 let storyFullscreenStarted=false;
+let audioContext=null,storyGain=null,soundPrimedByTap=false;
+// Audio is unlocked by the initial camera tap but gated until AR starts the story.
+function unlockStoryAudioInTap(){
+ try{
+  const AudioContextCtor=window.AudioContext||window.webkitAudioContext;
+  if(!AudioContextCtor)throw new Error('Web Audio unsupported');
+  if(!audioContext){
+   audioContext=new AudioContextCtor();
+   const source=audioContext.createMediaElementSource(storyVideo);
+   storyGain=audioContext.createGain();
+   storyGain.gain.value=0;
+   source.connect(storyGain);
+   storyGain.connect(audioContext.destination);
+  }
+  const p=audioContext.resume();
+  if(p&&typeof p.catch==='function')p.catch(e=>console.warn('Audio unlock',e));
+ }catch(e){
+  console.warn('Web Audio unavailable; will use native audio on replay',e);
+  if(!storyGain){storyVideo.muted=true;storyVideo.defaultMuted=true;}
+ }
+}
+function setStorySound(enabled){
+ if(storyGain&&audioContext){
+  try{
+   storyGain.gain.cancelScheduledValues(audioContext.currentTime);
+   storyGain.gain.setTargetAtTime(enabled?1:0,audioContext.currentTime,.045);
+   const p=audioContext.resume();
+   if(p&&typeof p.catch==='function')p.catch(e=>console.warn('Audio resume',e));
+  }catch(e){console.warn('Audio level',e)}
+ }else if(enabled){
+  storyVideo.muted=false;storyVideo.defaultMuted=false;storyVideo.removeAttribute('muted');
+ }
+}
 // Once the card has been recognized, the portrait video plays in screen space.
 // This keeps it full-screen and prevents marker-position jitter from shaking the video.
 function revealFullscreenStory(){
@@ -140,6 +174,10 @@ function revealFullscreenStory(){
  if(heartFx)heartFx.visible=false;
  $('actions').classList.add('show');
  setScanHint(false);
+ // Keep the frame and soundtrack synchronized when the recognized card starts the story.
+ storyVideo.loop=false;
+ try{storyVideo.currentTime=0}catch(e){console.warn('Story restart',e)}
+ setStorySound(true);
  startStoryVideo();
 }
 function pauseStoryVideo(){storyVideo.pause();storyVideoPlayRequested=false}
@@ -154,16 +192,16 @@ function startStoryVideo(){
   if(tracked){setScanHint(true);$('scanHint').textContent='Видео не запустилось. Нажмите «Повторить волшебство»';}
  });
 }
-// Prime playback while the user is physically touching the start button: required by some Safari versions.
-async function primeStoryVideo(){
- try {
-  await storyVideo.play();
-  if(storyVideo.requestVideoFrameCallback) {
-   storyVideo.requestVideoFrameCallback(()=>{if(!tracked){rewindStoryVideo()}});
-  } else {
-   setTimeout(()=>{if(!tracked)rewindStoryVideo()},180);
-  }
- } catch(e) { console.warn('AR video priming',e); }
+// Start the audio-authorized video synchronously in the original button tap.
+// Sound remains gated to zero until the postcard recognition finishes.
+function primeStoryVideo(){
+ try{
+  unlockStoryAudioInTap();
+  const p=storyVideo.play();
+  soundPrimedByTap=true;
+  if(p&&typeof p.catch==='function')p.catch(e=>{soundPrimedByTap=false;console.warn('AR video priming',e)});
+  return p;
+ }catch(e){soundPrimedByTap=false;console.warn('AR video priming',e)}
 }
 const canvasAR=document.createElement('canvas');canvasAR.width=W;canvasAR.height=H;ctxAR=canvasAR.getContext('2d',{alpha:true});
 const previewCanvas=$('preview');previewCanvas.width=W;previewCanvas.height=H;const ctxPreview=previewCanvas.getContext('2d',{alpha:true});
@@ -417,6 +455,7 @@ $('about').onclick=()=>{window.location.assign('https://labrie.ru/resources')};
 $('replay').onclick=()=>{
   if(storyFullscreenStarted){
     $('actionNotice').classList.remove('show');
+    setStorySound(true); // Existing replay button also resumes audio if the browser suspended it.
     rewindStoryVideo();
     startStoryVideo();
     return;
@@ -511,7 +550,7 @@ function makeVideoFeatherMask(THREE){
 }
 $('start').onclick=async()=>{
  $('start').disabled=true;$('start').textContent='Запрашиваем камеру…';$('error').textContent='';
- // Start muted MP4 playback within the same tap to unlock video decoding on iPhones.
+ // Begin audio-authorized playback on the real tap, before any camera permission await.
  const videoPriming=primeStoryVideo();
  try{
   if(!window.isSecureContext)throw new Error('Для камеры требуется HTTPS');
@@ -564,7 +603,8 @@ $('start').onclick=async()=>{
         return;
       }
       if(tracked){pausedAt=performance.now()}
-      pauseStoryVideo();
+      // Do not revoke the user-tap playback permission before full-screen reveal.
+      if(!soundPrimedByTap)pauseStoryVideo();
       hideStablePose();
       tracked=false;setScanHint(true);$('scanHint').textContent='Наведите камеру на открытку';message('Снова наведите камеру на открытку');
     };
