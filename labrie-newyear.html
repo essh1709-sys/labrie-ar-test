@@ -595,6 +595,9 @@ $('start').onclick=async()=>{
       pausedAt=0;tracked=true;trackingSmoothReady=false;setScanHint(false);
       $('scanHint').textContent='Наведите камеру на открытку';
       message('Открытка распознана · История оживает');
+      // Launch the real uploaded movie immediately. Skip the obsolete AR intro
+      // (old drawings/heart animation) that appeared for 8.2 seconds first.
+      revealFullscreenStory();
     };
     cardAnchor.onTargetLost=()=>{
       if(anchor!==cardAnchor)return;
